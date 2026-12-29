@@ -60,6 +60,13 @@
           <button id="remove" class="quiet" type="button">選択モデルの保存を削除</button>
           <button id="unload" class="quiet" type="button" disabled>AIを停止</button>
         </div>
+        <div id="confirmBox" class="confirm-box" hidden>
+          <p id="confirmText"></p>
+          <div class="setup-actions">
+            <button id="confirmYes" class="primary" type="button">開始する</button>
+            <button id="confirmNo" type="button">やめる</button>
+          </div>
+        </div>
         <progress id="progress" max="100" hidden></progress>
         <p id="status" class="status" role="status" aria-live="polite">モデルはまだ起動していません。</p>
         <p class="note">会話文はAIサーバーへ送信されず、この端末のブラウザ内で処理されます。モデル取得時にはHugging Faceへ、実行ライブラリ取得時にはCDNへ接続します。小型モデルの回答には誤りが含まれることがあります。</p>

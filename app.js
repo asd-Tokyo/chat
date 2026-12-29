@@ -44,6 +44,20 @@ let busy = false;
 let currentKey = "";
 let history = [];
 let controller = null;
+let pendingAction = null;
+
+function hideConfirm() {
+  pendingAction = null;
+  $("confirmBox").hidden = true;
+}
+
+function showConfirm(action, text, yesLabel) {
+  pendingAction = action;
+  $("confirmText").textContent = text;
+  $("confirmYes").textContent = yesLabel;
+  $("confirmBox").hidden = false;
+  $("confirmYes").focus();
+}
 
 function setStatus(text, error = false) {
   $("status").textContent = text;
@@ -60,6 +74,8 @@ function controls() {
     input.disabled = locked;
   });
   $("unload").disabled = locked || !engine;
+  $("confirmYes").disabled = locked;
+  $("confirmNo").disabled = locked;
   $("input").disabled = !ready || busy;
   $("send").disabled = !ready || busy;
   $("stop").disabled = !controller;
@@ -123,8 +139,9 @@ function clearChat() {
   $("metrics").textContent = "";
 }
 
-async function start() {
+async function start(confirmedDownload = false) {
   if (busy) return;
+  hideConfirm();
   const key = selectedKey();
   const model = selectedModel();
   const backend = $("backend").value;
@@ -144,11 +161,13 @@ async function start() {
     let source = list.find((item) => item.url === model.url);
 
     if (!source) {
-      const accepted = window.confirm(
-        `${model.label} を初めて取得します。約${model.sizeMB}MBの通信が発生します。開始しますか？`,
-      );
-      if (!accepted) {
-        setStatus("モデル取得を中止しました。");
+      if (!confirmedDownload) {
+        showConfirm(
+          "download",
+          `${model.label} を初めて取得します。約${model.sizeMB}MBの通信が発生します。開始しますか？`,
+          "取得して開始",
+        );
+        setStatus("モデル取得の確認待ちです。");
         return;
       }
       try {
@@ -315,7 +334,7 @@ async function send(text) {
   }
 }
 
-$("start").addEventListener("click", start);
+$("start").addEventListener("click", () => void start());
 
 $("check").addEventListener("click", async () => {
   if (busy) return;
@@ -333,10 +352,10 @@ $("check").addEventListener("click", async () => {
   }
 });
 
-$("remove").addEventListener("click", async () => {
+async function removeModel() {
   if (busy) return;
   const model = selectedModel();
-  if (!window.confirm(`${model.label} のブラウザ保存データを削除しますか？`)) return;
+  hideConfirm();
 
   busy = true;
   controls();
@@ -354,6 +373,32 @@ $("remove").addEventListener("click", async () => {
     busy = false;
     controls();
   }
+}
+
+$("remove").addEventListener("click", () => {
+  if (busy) return;
+  const model = selectedModel();
+  showConfirm(
+    "remove",
+    `${model.label} のブラウザ保存データを削除しますか？`,
+    "削除する",
+  );
+});
+
+$("confirmYes").addEventListener("click", () => {
+  const action = pendingAction;
+  hideConfirm();
+  if (action === "download") void start(true);
+  else if (action === "remove") void removeModel();
+});
+
+$("confirmNo").addEventListener("click", () => {
+  hideConfirm();
+  setStatus("中止しました。");
+});
+
+document.querySelectorAll('input[name="model"]').forEach((input) => {
+  input.addEventListener("change", hideConfirm);
 });
 
 $("unload").addEventListener("click", async () => {
