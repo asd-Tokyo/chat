@@ -12,6 +12,7 @@ const MODELS = {
     sizeMB: 105,
     file: "SmolLM2-135M-Instruct-Q4_K_M.gguf",
     repo: "SmolLM2-135M-Instruct-GGUF",
+    system: "You are a helpful assistant. Reply briefly in the user's language.",
   },
   qwen15: {
     label: "Qwen2.5 1.5B",
@@ -25,12 +26,8 @@ for (const model of Object.values(MODELS)) {
   model.url = `https://huggingface.co/bartowski/${model.repo}/resolve/main/${model.file}`;
 }
 
-const SYSTEM_PROMPT = [
-  "あなたは親切なAIアシスタントです。",
-  "ユーザーが使った言語で答えてください。",
-  "回答は分かりやすく、原則として簡潔にしてください。",
-  "分からないことは、分からないと正直に伝えてください。",
-].join("\n");
+const SYSTEM_PROMPT =
+  "あなたは親切なAIアシスタントです。ユーザーの言語で、簡潔に答えてください。";
 
 const $ = (id) => document.getElementById(id);
 const selectedKey = () => document.querySelector('input[name="model"]:checked').value;
@@ -406,7 +403,7 @@ async function send(text) {
 
   try {
     const messages = [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: MODELS[currentKey]?.system || SYSTEM_PROMPT },
       ...history.slice(-12),
       { role: "user", content: message },
     ];
@@ -414,7 +411,7 @@ async function send(text) {
     const stream = await engine.createChatCompletion({
       messages,
       max_tokens: 320,
-      temperature: 0.7,
+      temperature: 0.6,
       top_p: 0.9,
       cache_prompt: true,
       stream: true,
