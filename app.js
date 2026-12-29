@@ -2,11 +2,11 @@ const CDN = "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/";
 
 const MODELS = {
   llm7: {
-    label: "オンライン gpt-oss:20b",
+    label: "オンライン gpt-oss-20b",
     sizeMB: 0,
     online: true,
-    apiModel: "gpt-oss:20b",
-    url: "llm7:gpt-oss:20b",
+    endpoint: "https://asd-chat.me-super2006.workers.dev/",
+    url: "cloudflare:gpt-oss-20b",
   },
   qwen05: {
     label: "Qwen2.5 0.5B",
@@ -430,16 +430,10 @@ async function send(text) {
     ];
 
     if (MODELS[currentKey]?.online) {
-      const response = await fetch("https://api.llm7.io/v1/chat/completions", {
+      const response = await fetch(MODELS[currentKey].endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: MODELS[currentKey].apiModel,
-          messages,
-          max_tokens: 800,
-          temperature: 0.6,
-          stream: true,
-        }),
+        body: JSON.stringify({ messages }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -458,7 +452,9 @@ async function send(text) {
           const data = line.trim().replace(/^data:\s*/, "");
           if (!data || data === "[DONE]") continue;
           try {
-            const delta = JSON.parse(data)?.choices?.[0]?.delta?.content || "";
+            const parsed = JSON.parse(data);
+            const delta =
+              parsed?.choices?.[0]?.delta?.content || parsed?.response || "";
             if (!delta) continue;
             answer += delta;
             answerBody.textContent = cleanAnswer(answer);

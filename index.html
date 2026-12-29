@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="オープンソースの小型LLMをブラウザ内で動かすAIチャット。会話は端末内で処理されます。">
   <title>chat — ブラウザで動くAI</title>
-  <link rel="stylesheet" href="./style.css?v=20261230-5">
+  <link rel="stylesheet" href="./style.css?v=20261230-6">
 </head>
 <body>
   <div class="app">
@@ -36,7 +36,7 @@
         <div class="models" role="radiogroup" aria-label="モデル">
           <label class="model">
             <input type="radio" name="model" value="llm7">
-            <span class="model-name">オンライン gpt-oss:20b <small>LLM7.io</small></span>
+            <span class="model-name">オンライン gpt-oss-20b <small>Cloudflare</small></span>
             <span>ダウンロード不要 · サインイン不要 · 会話は外部サーバーへ送信</span>
             <span class="cache" id="llm7Cache">オンライン処理</span>
           </label>
@@ -115,6 +115,6 @@
       <p>推論エンジン: <a href="https://github.com/ngxson/wllama" target="_blank" rel="noopener noreferrer">wllama</a>（MIT）／ モデル: Qwen2.5・SmolLM2（Apache-2.0）</p>
     </footer>
   </div>
-  <script type="module" src="./app.js?v=20261230-5"></script>
+  <script type="module" src="./app.js?v=20261230-6"></script>
 </body>
 </html>
