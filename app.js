@@ -45,6 +45,7 @@ let currentKey = "";
 let history = [];
 let controller = null;
 let pendingAction = null;
+let download = null;
 
 function hideConfirm() {
   pendingAction = null;
@@ -102,18 +103,95 @@ async function lookup() {
   return list;
 }
 
+function formatMB(bytes) {
+  return (bytes / 1e6).toFixed(1);
+}
+
+function renderDownload() {
+  if (!download) return;
+  const now = performance.now();
+  const elapsed = Math.max(0, (now - download.startedAt) / 1000);
+  const sinceProgress = Math.max(0, (now - download.lastProgressAt) / 1000);
+  const speed = elapsed > 0 ? download.loaded / 1e6 / elapsed : 0;
+  const percent =
+    download.total > 0
+      ? Math.min(100, (100 * download.loaded) / download.total)
+      : null;
+  const eta =
+    speed > 0 && download.total > download.loaded
+      ? Math.ceil((download.total - download.loaded) / 1e6 / speed)
+      : null;
+
+  const parts = [
+    download.phase,
+    `取得量 ${formatMB(download.loaded)}${download.total > 0 ? ` / ${formatMB(download.total)}` : ""} MB`,
+  ];
+  if (percent !== null) parts.push(`${percent.toFixed(1)}%`);
+  parts.push(`速度 ${speed.toFixed(2)} MB/秒`);
+  parts.push(`経過 ${Math.floor(elapsed)}秒`);
+  if (eta !== null) parts.push(`残り約${eta}秒`);
+  parts.push(`最終進捗 ${Math.floor(sinceProgress)}秒前`);
+  if (download.phase === "ダウンロード中" && sinceProgress >= 30) {
+    parts.push("⚠ 30秒以上進捗がありません");
+  }
+  $("downloadText").textContent = parts.join(" · ");
+}
+
+function beginDownload(phase, totalMB) {
+  endDownload();
+  download = {
+    phase,
+    loaded: 0,
+    total: totalMB ? totalMB * 1e6 : 0,
+    startedAt: performance.now(),
+    lastProgressAt: performance.now(),
+    controller: new AbortController(),
+    timer: null,
+  };
+  $("downloadInfo").hidden = false;
+  $("progress").hidden = false;
+  $("progress").value = 0;
+  $("cancelDownload").hidden = phase !== "ダウンロード中";
+  renderDownload();
+  download.timer = setInterval(renderDownload, 500);
+  return download;
+}
+
+function setDownloadPhase(phase) {
+  if (!download) return;
+  download.phase = phase;
+  download.lastProgressAt = performance.now();
+  if (phase === "ダウンロード中") {
+    download.loaded = 0;
+    download.startedAt = performance.now();
+  }
+  $("cancelDownload").hidden = phase !== "ダウンロード中";
+  renderDownload();
+}
+
+function endDownload() {
+  if (download?.timer) clearInterval(download.timer);
+  download = null;
+  $("cancelDownload").hidden = true;
+}
+
 function showProgress({ loaded, total }) {
+  if (!download) beginDownload("ダウンロード中", 0);
+  download.loaded = loaded;
+  if (total > 0) download.total = total;
+  download.lastProgressAt = performance.now();
+
   const progress = $("progress");
   progress.hidden = false;
-  if (total > 0) {
-    progress.value = Math.min(100, (100 * loaded) / total);
-    setStatus(
-      `モデルを取得中 ${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} MB (${Math.floor(progress.value)}%)`,
-    );
+  if (download.total > 0) {
+    progress.value = Math.min(100, (100 * loaded) / download.total);
   } else {
     progress.removeAttribute("value");
-    setStatus(`モデルを取得中 ${Math.round(loaded / 1e6)} MB`);
   }
+  renderDownload();
+  setStatus(
+    `モデルを取得中 ${formatMB(loaded)}${download.total > 0 ? ` / ${formatMB(download.total)} MB (${progress.value.toFixed(1)}%)` : " MB"}`,
+  );
 }
 
 async function disposeEngine() {
@@ -154,6 +232,7 @@ async function start(confirmedDownload = false) {
   busy = true;
   controls();
   let next = null;
+  beginDownload("準備中", model.sizeMB);
 
   try {
     setStatus("推論エンジンを準備しています…");
@@ -167,6 +246,7 @@ async function start(confirmedDownload = false) {
           `${model.label} を初めて取得します。約${model.sizeMB}MBの通信が発生します。開始しますか？`,
           "取得して開始",
         );
+        setDownloadPhase("取得確認待ち");
         setStatus("モデル取得の確認待ちです。");
         return;
       }
@@ -175,11 +255,17 @@ async function start(confirmedDownload = false) {
       } catch {
         // 保存の永続化が許可されなくても、通常のキャッシュで続行する。
       }
+      setDownloadPhase("ダウンロード中");
       source = await manager.downloadModel(model.url, {
         progressCallback: showProgress,
+        signal: download.controller.signal,
+        retries: 5,
       });
+    } else if (download) {
+      download.loaded = download.total;
     }
 
+    setDownloadPhase("読み込み中");
     await disposeEngine();
     clearChat();
     setStatus("モデルをメモリへ読み込んでいます…");
@@ -208,6 +294,7 @@ async function start(confirmedDownload = false) {
     next = null;
     ready = true;
     currentKey = key;
+    setDownloadPhase("起動完了");
     setStatus(
       `${model.label} が起動しました（${backend === "gpu" ? "WebGPU" : "CPU"} / ${engine.getNumThreads()}スレッド）。`,
     );
@@ -222,10 +309,16 @@ async function start(confirmedDownload = false) {
         // 起動失敗時の後始末に失敗しても、元のエラーを表示する。
       }
     }
-    setStatus(`起動エラー：${error?.message || error}`, true);
+    if (download?.controller.signal.aborted) {
+      setDownloadPhase("ダウンロード中止");
+      setStatus("ダウンロードを中止しました。もう一度開始できます。");
+    } else {
+      setDownloadPhase("エラー");
+      setStatus(`起動エラー：${error?.message || error}`, true);
+    }
   } finally {
     busy = false;
-    $("progress").hidden = true;
+    endDownload();
     controls();
   }
 }
@@ -383,6 +476,11 @@ $("remove").addEventListener("click", () => {
     `${model.label} のブラウザ保存データを削除しますか？`,
     "削除する",
   );
+});
+
+$("cancelDownload").addEventListener("click", () => {
+  download?.controller.abort();
+  setStatus("ダウンロードを中止しています…");
 });
 
 $("confirmYes").addEventListener("click", () => {
