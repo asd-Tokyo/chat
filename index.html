@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="オープンソースの小型LLMをブラウザ内で動かすAIチャット。会話は端末内で処理されます。">
+  <title>chat — ブラウザで動くAI</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div>
+        <h1>chat</h1>
+        <p>オープンソースAIと、ブラウザの中で話す。</p>
+      </div>
+      <span class="badge">端末内推論</span>
+    </header>
+
+    <main>
+      <section class="setup" aria-labelledby="setup-title">
+        <div class="setup-head">
+          <div>
+            <h2 id="setup-title">モデルを選んで開始</h2>
+            <p>初回だけモデルを取得し、ブラウザに保存します。APIキーは不要です。</p>
+          </div>
+          <label class="backend">
+            推論方式
+            <select id="backend">
+              <option value="cpu" selected>CPU（安定）</option>
+              <option value="gpu">WebGPU（実験）</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="models" role="radiogroup" aria-label="モデル">
+          <label class="model">
+            <input type="radio" name="model" value="qwen05" checked>
+            <span class="model-name">Qwen2.5 0.5B <small>おすすめ</small></span>
+            <span>日本語・英語 · 約398MB · Apache-2.0</span>
+            <span class="cache" id="qwen05Cache">保存状況：未確認</span>
+          </label>
+          <label class="model">
+            <input type="radio" name="model" value="smollm135">
+            <span class="model-name">SmolLM2 135M <small>最軽量</small></span>
+            <span>英語中心 · 約105MB · Apache-2.0</span>
+            <span class="cache" id="smollm135Cache">保存状況：未確認</span>
+          </label>
+          <label class="model">
+            <input type="radio" name="model" value="qwen15">
+            <span class="model-name">Qwen2.5 1.5B <small>高性能端末向け</small></span>
+            <span>日本語・英語 · 約986MB · Apache-2.0</span>
+            <span class="cache" id="qwen15Cache">保存状況：未確認</span>
+          </label>
+        </div>
+
+        <div class="setup-actions">
+          <button id="start" class="primary" type="button">モデルを準備して開始</button>
+          <button id="check" type="button">保存状況を確認</button>
+          <button id="remove" class="quiet" type="button">選択モデルの保存を削除</button>
+          <button id="unload" class="quiet" type="button" disabled>AIを停止</button>
+        </div>
+        <progress id="progress" max="100" hidden></progress>
+        <p id="status" class="status" role="status" aria-live="polite">モデルはまだ起動していません。</p>
+        <p class="note">会話文はAIサーバーへ送信されず、この端末のブラウザ内で処理されます。モデル取得時にはHugging Faceへ、実行ライブラリ取得時にはCDNへ接続します。小型モデルの回答には誤りが含まれることがあります。</p>
+      </section>
+
+      <section class="chat-card" aria-labelledby="chat-title">
+        <div class="chat-head">
+          <h2 id="chat-title">AIチャット</h2>
+          <button id="clear" class="quiet" type="button">会話を消す</button>
+        </div>
+        <div id="messages" class="messages" aria-live="polite">
+          <div class="empty" id="empty">
+            <p class="empty-title">何について話しますか？</p>
+            <p>モデルを起動したら、質問や相談を入力してください。</p>
+            <div class="suggestions">
+              <button type="button" data-prompt="こんにちは。自己紹介してください。">自己紹介して</button>
+              <button type="button" data-prompt="日本の四季について、短く説明してください。">日本の四季を説明して</button>
+              <button type="button" data-prompt="英語の勉強を続けるコツを3つ教えてください。">英語学習のコツ</button>
+            </div>
+          </div>
+        </div>
+        <form id="composer" class="composer">
+          <label class="sr-only" for="input">メッセージ</label>
+          <textarea id="input" rows="2" maxlength="2000" placeholder="モデルを起動すると入力できます" disabled></textarea>
+          <div class="composer-actions">
+            <span id="metrics" class="metrics"></span>
+            <button id="stop" type="button" disabled>停止</button>
+            <button id="send" class="primary" type="submit" disabled>送信</button>
+          </div>
+          <p class="hint">Enterで送信 · Shift+Enterで改行</p>
+        </form>
+      </section>
+    </main>
+
+    <footer>
+      <p>推論エンジン: <a href="https://github.com/ngxson/wllama" target="_blank" rel="noopener noreferrer">wllama</a>（MIT）／ モデル: Qwen2.5・SmolLM2（Apache-2.0）</p>
+    </footer>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

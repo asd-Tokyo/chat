@@ -1,0 +1,413 @@
+const CDN = "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/";
+
+const MODELS = {
+  qwen05: {
+    label: "Qwen2.5 0.5B",
+    sizeMB: 398,
+    file: "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+    repo: "Qwen2.5-0.5B-Instruct-GGUF",
+  },
+  smollm135: {
+    label: "SmolLM2 135M",
+    sizeMB: 105,
+    file: "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+    repo: "SmolLM2-135M-Instruct-GGUF",
+  },
+  qwen15: {
+    label: "Qwen2.5 1.5B",
+    sizeMB: 986,
+    file: "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+    repo: "Qwen2.5-1.5B-Instruct-GGUF",
+  },
+};
+
+for (const model of Object.values(MODELS)) {
+  model.url = `https://huggingface.co/bartowski/${model.repo}/resolve/main/${model.file}`;
+}
+
+const SYSTEM_PROMPT = [
+  "あなたは親切なAIアシスタントです。",
+  "ユーザーが使った言語で答えてください。",
+  "回答は分かりやすく、原則として簡潔にしてください。",
+  "分からないことは、分からないと正直に伝えてください。",
+].join("\n");
+
+const $ = (id) => document.getElementById(id);
+const selectedKey = () => document.querySelector('input[name="model"]:checked').value;
+const selectedModel = () => MODELS[selectedKey()];
+
+let library = null;
+let manager = null;
+let engine = null;
+let ready = false;
+let busy = false;
+let currentKey = "";
+let history = [];
+let controller = null;
+
+function setStatus(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+function controls() {
+  const locked = busy;
+  $("start").disabled = locked;
+  $("check").disabled = locked;
+  $("remove").disabled = locked;
+  $("backend").disabled = locked;
+  document.querySelectorAll('input[name="model"]').forEach((input) => {
+    input.disabled = locked;
+  });
+  $("unload").disabled = locked || !engine;
+  $("input").disabled = !ready || busy;
+  $("send").disabled = !ready || busy;
+  $("stop").disabled = !controller;
+  $("input").placeholder = ready
+    ? "メッセージを入力してください"
+    : "モデルを起動すると入力できます";
+}
+
+async function setup() {
+  if (!window.isSecureContext) {
+    throw new Error("HTTPSまたはlocalhostで開いてください。");
+  }
+  if (!library) library = await import(`${CDN}index.js`);
+  if (!manager) manager = new library.ModelManager();
+}
+
+async function lookup() {
+  await setup();
+  const list = await manager.getModels();
+  for (const [key, model] of Object.entries(MODELS)) {
+    const saved = list.some((item) => item.url === model.url);
+    $(`${key}Cache`).textContent = `保存状況：${saved ? "保存済み" : "未保存"}`;
+  }
+  return list;
+}
+
+function showProgress({ loaded, total }) {
+  const progress = $("progress");
+  progress.hidden = false;
+  if (total > 0) {
+    progress.value = Math.min(100, (100 * loaded) / total);
+    setStatus(
+      `モデルを取得中 ${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} MB (${Math.floor(progress.value)}%)`,
+    );
+  } else {
+    progress.removeAttribute("value");
+    setStatus(`モデルを取得中 ${Math.round(loaded / 1e6)} MB`);
+  }
+}
+
+async function disposeEngine() {
+  ready = false;
+  currentKey = "";
+  if (engine) {
+    const old = engine;
+    engine = null;
+    await old.exit();
+  }
+}
+
+function clearChat() {
+  history = [];
+  $("messages").replaceChildren();
+  const empty = document.createElement("div");
+  empty.className = "empty";
+  empty.id = "empty";
+  empty.innerHTML = `
+    <p class="empty-title">何について話しますか？</p>
+    <p>${ready ? "質問や相談を入力してください。" : "モデルを起動したら、質問や相談を入力してください。"}</p>`;
+  $("messages").append(empty);
+  $("metrics").textContent = "";
+}
+
+async function start() {
+  if (busy) return;
+  const key = selectedKey();
+  const model = selectedModel();
+  const backend = $("backend").value;
+
+  if (backend === "gpu" && !navigator.gpu) {
+    setStatus("このブラウザではWebGPUを利用できません。CPUを選んでください。", true);
+    return;
+  }
+
+  busy = true;
+  controls();
+  let next = null;
+
+  try {
+    setStatus("推論エンジンを準備しています…");
+    const list = await lookup();
+    let source = list.find((item) => item.url === model.url);
+
+    if (!source) {
+      const accepted = window.confirm(
+        `${model.label} を初めて取得します。約${model.sizeMB}MBの通信が発生します。開始しますか？`,
+      );
+      if (!accepted) {
+        setStatus("モデル取得を中止しました。");
+        return;
+      }
+      try {
+        await navigator.storage?.persist?.();
+      } catch {
+        // 保存の永続化が許可されなくても、通常のキャッシュで続行する。
+      }
+      source = await manager.downloadModel(model.url, {
+        progressCallback: showProgress,
+      });
+    }
+
+    await disposeEngine();
+    clearChat();
+    setStatus("モデルをメモリへ読み込んでいます…");
+
+    next = new library.Wllama(
+      { default: `${CDN}wasm/wllama.wasm` },
+      { modelManager: manager, allowOffline: true },
+    );
+
+    const threads = window.crossOriginIsolated
+      ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1))
+      : 1;
+
+    await next.loadModel(source, {
+      n_ctx: 4096,
+      n_batch: 64,
+      n_ubatch: 64,
+      n_threads: threads,
+      n_gpu_layers: backend === "gpu" ? 999 : 0,
+      flash_attn: false,
+      jinja: true,
+      n_parallel: 1,
+    });
+
+    engine = next;
+    next = null;
+    ready = true;
+    currentKey = key;
+    setStatus(
+      `${model.label} が起動しました（${backend === "gpu" ? "WebGPU" : "CPU"} / ${engine.getNumThreads()}スレッド）。`,
+    );
+    await lookup();
+    $("input").focus();
+  } catch (error) {
+    console.error(error);
+    if (next) {
+      try {
+        await next.exit();
+      } catch {
+        // 起動失敗時の後始末に失敗しても、元のエラーを表示する。
+      }
+    }
+    setStatus(`起動エラー：${error?.message || error}`, true);
+  } finally {
+    busy = false;
+    $("progress").hidden = true;
+    controls();
+  }
+}
+
+function addMessage(role, text = "") {
+  $("empty")?.remove();
+  const article = document.createElement("article");
+  article.className = `message ${role}`;
+
+  const who = document.createElement("div");
+  who.className = "who";
+  who.textContent = role === "user" ? "あなた" : MODELS[currentKey]?.label || "AI";
+
+  const body = document.createElement("div");
+  body.className = "body";
+  body.textContent = text;
+
+  article.append(who, body);
+  $("messages").append(article);
+  $("messages").scrollTop = $("messages").scrollHeight;
+  return body;
+}
+
+function cleanAnswer(text) {
+  return String(text || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+}
+
+async function send(text) {
+  const message = text.trim().slice(0, 2000);
+  if (!ready || busy || !message) return;
+
+  busy = true;
+  controller = new AbortController();
+  addMessage("user", message);
+  const answerBody = addMessage("assistant");
+  controls();
+
+  const started = performance.now();
+  let answer = "";
+
+  try {
+    const messages = [
+      { role: "system", content: SYSTEM_PROMPT },
+      ...history.slice(-12),
+      { role: "user", content: message },
+    ];
+
+    const stream = await engine.createChatCompletion({
+      messages,
+      max_tokens: 320,
+      temperature: 0.7,
+      top_p: 0.9,
+      cache_prompt: true,
+      stream: true,
+      abortSignal: controller.signal,
+    });
+
+    if (stream && typeof stream[Symbol.asyncIterator] === "function") {
+      for await (const chunk of stream) {
+        const delta = chunk?.choices?.[0]?.delta?.content || "";
+        if (!delta) continue;
+        answer += delta;
+        answerBody.textContent = cleanAnswer(answer);
+        $("messages").scrollTop = $("messages").scrollHeight;
+      }
+    } else {
+      answer = stream?.choices?.[0]?.message?.content || "";
+      answerBody.textContent = cleanAnswer(answer);
+    }
+
+    answer = cleanAnswer(answer);
+    if (!answer) throw new Error("モデルから回答が返りませんでした。");
+
+    history.push(
+      { role: "user", content: message },
+      { role: "assistant", content: answer },
+    );
+    history = history.slice(-24);
+
+    const seconds = (performance.now() - started) / 1000;
+    $("metrics").textContent = `応答 ${seconds.toFixed(1)}秒`;
+    setStatus("会話できます。");
+  } catch (error) {
+    console.error(error);
+    if (controller.signal.aborted) {
+      answer = cleanAnswer(answer);
+      answerBody.textContent = answer || "生成を停止しました。";
+      if (answer) {
+        history.push(
+          { role: "user", content: message },
+          { role: "assistant", content: answer },
+        );
+      }
+      setStatus("生成を停止しました。");
+    } else {
+      answerBody.textContent = "回答を生成できませんでした。もう一度試してください。";
+      setStatus(`生成エラー：${error?.message || error}`, true);
+    }
+  } finally {
+    controller = null;
+    busy = false;
+    controls();
+    $("input").focus();
+  }
+}
+
+$("start").addEventListener("click", start);
+
+$("check").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  controls();
+  try {
+    await lookup();
+    setStatus("保存状況を確認しました。");
+  } catch (error) {
+    console.error(error);
+    setStatus(`確認エラー：${error?.message || error}`, true);
+  } finally {
+    busy = false;
+    controls();
+  }
+});
+
+$("remove").addEventListener("click", async () => {
+  if (busy) return;
+  const model = selectedModel();
+  if (!window.confirm(`${model.label} のブラウザ保存データを削除しますか？`)) return;
+
+  busy = true;
+  controls();
+  try {
+    const list = await lookup();
+    if (currentKey === selectedKey()) await disposeEngine();
+    const saved = list.find((item) => item.url === model.url);
+    if (saved) await saved.remove();
+    await lookup();
+    setStatus(`${model.label} の保存データを削除しました。`);
+  } catch (error) {
+    console.error(error);
+    setStatus(`削除エラー：${error?.message || error}`, true);
+  } finally {
+    busy = false;
+    controls();
+  }
+});
+
+$("unload").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  controls();
+  try {
+    await disposeEngine();
+    setStatus("AIを停止し、メモリを解放しました。");
+  } catch (error) {
+    console.error(error);
+    setStatus(`停止エラー：${error?.message || error}`, true);
+  } finally {
+    busy = false;
+    controls();
+  }
+});
+
+$("clear").addEventListener("click", clearChat);
+$("stop").addEventListener("click", () => controller?.abort());
+
+$("composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("input").value;
+  $("input").value = "";
+  $("input").style.height = "";
+  void send(text);
+});
+
+$("input").addEventListener("keydown", (event) => {
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    event.keyCode !== 229
+  ) {
+    event.preventDefault();
+    $("composer").requestSubmit();
+  }
+});
+
+$("input").addEventListener("input", () => {
+  const input = $("input");
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+});
+
+document.querySelectorAll("[data-prompt]").forEach((button) => {
+  button.addEventListener("click", () => {
+    $("input").value = button.dataset.prompt;
+    $("input").dispatchEvent(new Event("input"));
+    if (ready && !busy) $("composer").requestSubmit();
+    else $("input").focus();
+  });
+});
+
+controls();
