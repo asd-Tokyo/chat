@@ -240,9 +240,34 @@ async function start(confirmedDownload = false) {
   busy = true;
   controls();
   let next = null;
+  let releaseLock = null;
   beginDownload("準備中", model.sizeMB);
 
   try {
+    if (navigator.locks) {
+      const held = await new Promise((resolve) => {
+        navigator.locks
+          .request("asd-chat-model", { ifAvailable: true }, async (lock) => {
+            if (!lock) {
+              resolve(false);
+              return;
+            }
+            resolve(true);
+            await new Promise((release) => {
+              releaseLock = release;
+            });
+          })
+          .catch(() => resolve(true));
+      });
+      if (!held) {
+        setDownloadPhase("他タブで使用中");
+        setStatus(
+          "別のタブでこのページ（またはAlex）がモデルを使っています。このページのタブを1つだけ残して他を閉じ、再読み込みしてください。",
+          true,
+        );
+        return;
+      }
+    }
     setStatus("推論エンジンを準備しています…");
     const list = await lookup();
     let source = list.find((item) => item.url === model.url);
@@ -320,11 +345,21 @@ async function start(confirmedDownload = false) {
     if (download?.controller.signal.aborted) {
       setDownloadPhase("ダウンロード中止");
       setStatus("ダウンロードを中止しました。もう一度開始できます。");
+    } else if (
+      error?.name === "NoModificationAllowedError" ||
+      /no modification allowed/i.test(error?.message || "")
+    ) {
+      setDownloadPhase("保存ファイル使用中");
+      setStatus(
+        "モデルの保存ファイルが別のタブに掴まれています（No modification allowed）。このページとAlexのタブをすべて閉じ、1つだけ開き直して開始してください。",
+        true,
+      );
     } else {
       setDownloadPhase("エラー");
       setStatus(`起動エラー：${error?.message || error}`, true);
     }
   } finally {
+    releaseLock?.();
     busy = false;
     endDownload();
     controls();
