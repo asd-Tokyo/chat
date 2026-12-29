@@ -65,6 +65,13 @@ function setStatus(text, error = false) {
   $("status").classList.toggle("error", error);
 }
 
+window.addEventListener("error", (event) => {
+  if ($("status")) setStatus(`ページエラー：${event.message}`, true);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  if ($("status")) setStatus(`ページエラー：${event.reason?.message || event.reason}`, true);
+});
+
 function controls() {
   const locked = busy;
   $("start").disabled = locked;
@@ -134,7 +141,8 @@ function renderDownload() {
   if (download.phase === "ダウンロード中" && sinceProgress >= 30) {
     parts.push("⚠ 30秒以上進捗がありません");
   }
-  $("downloadText").textContent = parts.join(" · ");
+  const textEl = $("downloadText");
+  if (textEl) textEl.textContent = parts.join(" · ");
 }
 
 function beginDownload(phase, totalMB) {
@@ -148,10 +156,10 @@ function beginDownload(phase, totalMB) {
     controller: new AbortController(),
     timer: null,
   };
-  $("downloadInfo").hidden = false;
+  if ($("downloadInfo")) $("downloadInfo").hidden = false;
   $("progress").hidden = false;
   $("progress").value = 0;
-  $("cancelDownload").hidden = phase !== "ダウンロード中";
+  if ($("cancelDownload")) $("cancelDownload").hidden = phase !== "ダウンロード中";
   renderDownload();
   download.timer = setInterval(renderDownload, 500);
   return download;
@@ -165,14 +173,14 @@ function setDownloadPhase(phase) {
     download.loaded = 0;
     download.startedAt = performance.now();
   }
-  $("cancelDownload").hidden = phase !== "ダウンロード中";
+  if ($("cancelDownload")) $("cancelDownload").hidden = phase !== "ダウンロード中";
   renderDownload();
 }
 
 function endDownload() {
   if (download?.timer) clearInterval(download.timer);
   download = null;
-  $("cancelDownload").hidden = true;
+  if ($("cancelDownload")) $("cancelDownload").hidden = true;
 }
 
 function showProgress({ loaded, total }) {
@@ -478,7 +486,7 @@ $("remove").addEventListener("click", () => {
   );
 });
 
-$("cancelDownload").addEventListener("click", () => {
+$("cancelDownload")?.addEventListener("click", () => {
   download?.controller.abort();
   setStatus("ダウンロードを中止しています…");
 });
