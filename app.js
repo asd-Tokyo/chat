@@ -1,6 +1,13 @@
 const CDN = "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/";
 
 const MODELS = {
+  llm7: {
+    label: "オンライン gpt-oss:20b",
+    sizeMB: 0,
+    online: true,
+    apiModel: "gpt-oss:20b",
+    url: "llm7:gpt-oss:20b",
+  },
   qwen05: {
     label: "Qwen2.5 0.5B",
     sizeMB: 398,
@@ -23,7 +30,9 @@ const MODELS = {
 };
 
 for (const model of Object.values(MODELS)) {
-  model.url = `https://huggingface.co/bartowski/${model.repo}/resolve/main/${model.file}`;
+  if (!model.online) {
+    model.url = `https://huggingface.co/bartowski/${model.repo}/resolve/main/${model.file}`;
+  }
 }
 
 const SYSTEM_PROMPT =
@@ -101,6 +110,7 @@ async function lookup() {
   await setup();
   const list = await manager.getModels();
   for (const [key, model] of Object.entries(MODELS)) {
+    if (model.online) continue;
     const saved = list.some((item) => item.url === model.url);
     $(`${key}Cache`).textContent = `保存状況：${saved ? "保存済み" : "未保存"}`;
   }
@@ -231,6 +241,17 @@ async function start(confirmedDownload = false) {
 
   if (backend === "gpu" && !navigator.gpu) {
     setStatus("このブラウザではWebGPUを利用できません。CPUを選んでください。", true);
+    return;
+  }
+
+  if (model.online) {
+    await disposeEngine();
+    clearChat();
+    ready = true;
+    currentKey = key;
+    setStatus(`${model.label} を使います。ダウンロードは不要です。会話できます。`);
+    controls();
+    $("input").focus();
     return;
   }
 
@@ -408,6 +429,46 @@ async function send(text) {
       { role: "user", content: message },
     ];
 
+    if (MODELS[currentKey]?.online) {
+      const response = await fetch("https://api.llm7.io/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: MODELS[currentKey].apiModel,
+          messages,
+          max_tokens: 800,
+          temperature: 0.6,
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`オンラインAPIがエラー ${response.status} を返しました。`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const data = line.trim().replace(/^data:\s*/, "");
+          if (!data || data === "[DONE]") continue;
+          try {
+            const delta = JSON.parse(data)?.choices?.[0]?.delta?.content || "";
+            if (!delta) continue;
+            answer += delta;
+            answerBody.textContent = cleanAnswer(answer);
+            $("messages").scrollTop = $("messages").scrollHeight;
+          } catch {
+            // 部分的な行は次の読み取りで完成する。
+          }
+        }
+      }
+    } else {
     const stream = await engine.createChatCompletion({
       messages,
       max_tokens: 320,
@@ -429,6 +490,7 @@ async function send(text) {
     } else {
       answer = stream?.choices?.[0]?.message?.content || "";
       answerBody.textContent = cleanAnswer(answer);
+    }
     }
 
     answer = cleanAnswer(answer);
